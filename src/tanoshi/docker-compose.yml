@@ -1,0 +1,158 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Tanoshi Manga Reader, packaged
+    # unmodified from the upstream
+    # author's official Docker Hub image
+    # luigi311/tanoshi, version-pinned
+    # to the 0.40.0 tag for amd64 and
+    # arm64 (verified from the Docker
+    # Hub API), not latest. Tanoshi is
+    # the maintained fork by luigi311
+    # of the original Tanoshi manga
+    # reader. Licence: MIT (upstream
+    # LICENSE bundled verbatim as
+    # upstream-LICENSE.txt); Tanoshi is
+    # developed by luigi311 and its
+    # name is a trademark of its owner;
+    # source is at
+    # https://github.com/luigi311/tanoshi
+    # One container, one published
+    # port, no external database: users,
+    # library, reading history and
+    # settings live in an embedded
+    # SQLite database under /tanoshi,
+    # together with the config file,
+    # installed source extensions,
+    # downloads, image cache and the
+    # local manga folder.
+    image: luigi311/tanoshi:0.40.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # Everything Tanoshi writes stays
+    # in this app's data folder on the
+    # NAS: config.yml (with the random
+    # authentication secret, mode 600),
+    # tanoshi.db, plugins, manga,
+    # downloads and cache. Put your own
+    # manga folders or .cbz/.cbr/.cb7
+    # archives in the manga folder of
+    # this data folder to read them
+    # through the built-in Local
+    # source.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/tanoshi
+    # HTTP port only (8080 inside the
+    # container, seeded in config.yml
+    # by the entrypoint below because
+    # the upstream default port 80
+    # would need root) at
+    # http://<NAS>:18956/. First start:
+    # open it at once and register the
+    # first account, which becomes the
+    # administrator; there is no
+    # default account or password.
+    # Registration then closes: nobody
+    # else can register on their own
+    # (verified live), and further
+    # accounts are created by the
+    # administrator inside the app.
+    # Until that first registration
+    # anyone who can reach the port
+    # could claim the administrator
+    # account, so do it immediately.
+    # The HTTP is unencrypted, so
+    # passwords and reading traffic
+    # cross the LAN in plain text:
+    # trusted LAN only, never forward
+    # this port to the internet. This
+    # is the only published port.
+    ports:
+      - "18956:8080"
+    # No credential is packaged. The
+    # timezone, a loopback proxy bypass
+    # for the healthcheck, the data
+    # directory and the extension
+    # worker path are set here; the
+    # worker path points at the app's
+    # own executable so source
+    # extensions also work where /proc
+    # is unavailable. Third-party API
+    # disclosure: Tanoshi checks
+    # api.github.com for a newer
+    # Tanoshi release and fetches the
+    # source-extension index from
+    # raw.githubusercontent.com
+    # (luigi311/tanoshi-extensions);
+    # no account data is sent with
+    # those checks. Source extensions
+    # an administrator installs fetch
+    # manga catalogues, chapters and
+    # page images from the external
+    # sites those sources use, and
+    # only use them for content you
+    # have the right to access.
+    # Optional MyAnimeList/AniList
+    # tracking and Telegram/Pushover/
+    # Gotify notifications stay off
+    # unless configured in config.yml.
+    # This is disclosed in the .lang
+    # in all 26 languages.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+      - TANOSHI_HOME=/tanoshi
+      - TANOSHI_EXTENSION_WORKER=/app/tanoshi
+    # Explicit unprivileged user
+    # uid/gid 1000 (the ubuntu user in
+    # the image). The app needs no
+    # root: the binary and its tools
+    # are world-executable, it binds
+    # the unprivileged port 8080 from
+    # the seeded config, and it writes
+    # only under /tanoshi, which is
+    # this app's data folder above.
+    # No privileged mode, host
+    # networking or device access is
+    # needed.
+    user: "1000:1000"
+    # First-start seeding only: if
+    # config.yml is missing, write one
+    # with the unprivileged port 8080
+    # and a freshly generated random
+    # authentication secret (mode
+    # 600), so no fixed secret is ever
+    # packaged and sign-in tokens stay
+    # valid across restarts. An
+    # existing config.yml is never
+    # overwritten. Then exec the
+    # image's own entrypoint (tini
+    # running /app/tanoshi).
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /tanoshi
+        if [ ! -s /tanoshi/config.yml ]; then
+          secret=$$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          printf '%s\n' 'port: 8080' "secret: \"$$secret\"" > /tanoshi/config.yml
+          chmod 600 /tanoshi/config.yml
+        fi
+        exec /bin/tini -- /app/tanoshi
+    # Healthcheck sends a real HTTP
+    # request to /health over bash's
+    # /dev/tcp (the image ships no
+    # curl or wget) and fails unless
+    # the answer is HTTP 200.
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080; printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3; head -1 <&3 | grep -q ' 200 '"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18956
+    protocol: http
